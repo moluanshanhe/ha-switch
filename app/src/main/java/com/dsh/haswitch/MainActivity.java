@@ -96,13 +96,6 @@ public class MainActivity extends Activity {
         prefs = new Prefs(this);
         api = HaApi.get(this);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController wic = getWindow().getInsetsController();
-            if (wic != null) {
-                wic.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
-            }
-        }
-
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(C_BG);
@@ -111,6 +104,18 @@ public class MainActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(page, new ViewGroup.LayoutParams(-1, -2));
+        setContentView(scroll);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                View decor = getWindow().getDecorView();
+                WindowInsetsController wic = decor != null ? decor.getWindowInsetsController() : null;
+                if (wic != null) {
+                    wic.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
 
         // ---- Hero Header ----
         LinearLayout heroBanner = new LinearLayout(this);
@@ -1297,7 +1302,10 @@ public class MainActivity extends Activity {
         });
         dlg.show();
         etFilter.requestFocus();
-        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            etFilter.post(() -> imm.showSoftInput(etFilter, InputMethodManager.SHOW_IMPLICIT));
+        }
     }
 
     private void hideKb(View v) {
