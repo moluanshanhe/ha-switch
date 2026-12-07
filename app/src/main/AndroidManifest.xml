@@ -29,7 +29,7 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:noHistory="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:theme="@style/Theme.HaSwitch.TranslucentInstant" />
 
         <!-- 旧式「添加到桌面」入口 -->
         <activity

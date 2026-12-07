@@ -19,9 +19,9 @@ android {
         if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
             create("customRelease") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "android"
-                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "androiddebugkey"
-                keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "android"
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "android"
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "androiddebugkey"
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "android"
             }
         }
     }

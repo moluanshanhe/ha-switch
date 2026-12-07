@@ -7,19 +7,25 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.io.UnsupportedEncodingException;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.SocketTimeoutException;
+import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.HostnameVerifier;
@@ -36,8 +42,16 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 
-/** Home Assistant REST API 封装。每次请求都通过 FreshDns 现查 IP，连接池不复用旧连接。 */
+/** Home Assistant REST API 封装。每次操作通过 FreshDns 现查 IP，极短连接池仅复用同批次握手。 */
 public final class HaApi {
+
+    private static final Set<String> NON_ENTITY_DOMAINS = new HashSet<>(Arrays.asList(
+            "notify", "persistent_notification", "shell_command", "rest_command",
+            "system_log", "frontend", "hassio"));
+    private static final Set<String> SCRIPT_ENTITY_ACTIONS = new HashSet<>(Arrays.asList(
+            "turn_on", "turn_off", "toggle", "reload"));
+    private static final Set<String> STATELESS_ENTITY_DOMAINS = new HashSet<>(Arrays.asList(
+            "scene", "button", "input_button"));
 
     public static final class Result {
         public final boolean ok;
@@ -77,8 +91,15 @@ public final class HaApi {
 
     private final Prefs prefs;
     private final FreshDns dns = new FreshDns();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = createExecutor();
     private volatile OkHttpClient client;
+
+    private static ExecutorService createExecutor() {
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                4, 4, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        exec.allowCoreThreadTimeOut(true);
+        return exec;
+    }
 
     private HaApi(Context context) {
         prefs = new Prefs(context);
@@ -108,15 +129,17 @@ public final class HaApi {
     public synchronized void rebuild() {
         dns.setServers(prefs.dnsServers());
         dns.setFallbackToSystem(prefs.dnsFallback());
+        OkHttpClient old = client;
         OkHttpClient.Builder b = new OkHttpClient.Builder()
                 .dns(dns)
-                .connectionPool(new ConnectionPool(0, 1, TimeUnit.SECONDS)) // 不复用连接，每次重新解析
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .writeTimeout(20, TimeUnit.SECONDS)
-                .callTimeout(30, TimeUnit.SECONDS);
+                .connectionPool(new ConnectionPool(2, 3, TimeUnit.SECONDS)) // 同批次复用握手，3 秒后过期重新解析
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(20, TimeUnit.SECONDS);
         if (prefs.trustAllCerts()) applyTrustAll(b);
         client = b.build();
+        if (old != null) old.connectionPool().evictAll();
     }
 
     private static void applyTrustAll(OkHttpClient.Builder b) {
@@ -190,40 +213,101 @@ public final class HaApi {
 
     /** 读取单个实体的状态（on / off / unavailable ...）。 */
     public String state(String entityId) throws IOException {
-        return getJson("/api/states/" + entityId).optString("state", "unknown");
+        return getJson("/api/states/" + encodePathSegment(entityId)).optString("state", "unknown");
     }
 
     public Map<String, String> statesFor(List<Prefs.Entity> entities) {
         Map<String, String> out = new HashMap<>();
-        for (Prefs.Entity e : entities) {
+        for (int i = 0; i < entities.size(); i++) {
+            Prefs.Entity e = entities.get(i);
             try {
-                JSONObject o = getJson("/api/states/" + e.id);
+                JSONObject o = getJson("/api/states/" + encodePathSegment(e.id));
                 out.put(e.id, o.optString("state", "unknown"));
-            } catch (IOException ex) {
+            } catch (HttpException ex) {
                 out.put(e.id, "unavailable");
+                if (ex.code != 404) {
+                    for (int j = i + 1; j < entities.size(); j++) {
+                        out.put(entities.get(j).id, "unavailable");
+                    }
+                    break;
+                }
+            } catch (IOException ex) {
+                for (int j = i; j < entities.size(); j++) {
+                    out.put(entities.get(j).id, "unavailable");
+                }
+                break;
             }
         }
         return out;
     }
 
-    /** 执行设备动作，返回新状态（scene/script 等无状态设备返回 null）。 */
+    static String encodePathSegment(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+        } catch (UnsupportedEncodingException e) {
+            return s;
+        }
+    }
+
+    static boolean shouldAutoInjectEntityId(String serviceDomain, String serviceAction, String entityActionMode) {
+        if (!Prefs.ACTION_CUSTOM.equals(entityActionMode)) return true;
+        if (NON_ENTITY_DOMAINS.contains(serviceDomain)) return false;
+        if ("script".equals(serviceDomain) && !SCRIPT_ENTITY_ACTIONS.contains(serviceAction)) return false;
+        return true;
+    }
+
+    /** 执行设备动作，返回新状态（scene/button 等无状态设备返回空字符串）。 */
     public Result act(Prefs.Entity e) {
         String service = e.effectiveService();
         String domain, action;
         int i = service.indexOf('.');
-        if (i <= 0) {
+        if (i <= 0 || i >= service.length() - 1) {
             return Result.fail("服务名格式错误: " + service);
         }
         domain = service.substring(0, i);
         action = service.substring(i + 1);
         try {
+            if (!Prefs.ACTION_CUSTOM.equals(e.action)) {
+                if ("lock".equals(domain) && "toggle".equals(action)) {
+                    String cur = state(e.id);
+                    action = ("unlocked".equals(cur) || "open".equals(cur) || "unlocking".equals(cur))
+                            ? "lock" : "unlock";
+                } else if ("vacuum".equals(domain) && "toggle".equals(action)) {
+                    String cur = state(e.id);
+                    action = ("cleaning".equals(cur) || "on".equals(cur))
+                            ? "return_to_base" : "start";
+                }
+            }
             JSONObject data = new JSONObject();
             if (Prefs.ACTION_CUSTOM.equals(e.action) && !e.serviceData.trim().isEmpty()) {
                 data = new JSONObject(e.serviceData);
             }
-            if (!data.has("entity_id")) data.put("entity_id", e.id);
-            // 服务调用的响应本身就是受影响实体的最新状态，优先用它，省一次请求
-            JSONArray resp = getJsonArrayPost("/api/services/" + domain + "/" + action, data);
+            boolean autoInjected = false;
+            if (data.has("entity_id")) {
+                Object val = data.opt("entity_id");
+                if (data.isNull("entity_id") || (val instanceof String && ((String) val).trim().isEmpty())) {
+                    data.remove("entity_id");
+                }
+            } else if (shouldAutoInjectEntityId(domain, action, e.action) && !e.id.trim().isEmpty()) {
+                data.put("entity_id", e.id);
+                autoInjected = true;
+            }
+            String path = "/api/services/" + domain + "/" + action;
+            JSONArray resp;
+            try {
+                // 服务调用的响应本身就是受影响实体的最新状态，优先用它，省一次请求
+                resp = getJsonArrayPost(path, data);
+            } catch (HttpException ex) {
+                if (autoInjected && Prefs.ACTION_CUSTOM.equals(e.action)
+                        && ex.code == 400
+                        && ex.getMessage() != null
+                        && ex.getMessage().contains("entity_id")) {
+                    data.remove("entity_id");
+                    resp = getJsonArrayPost(path, data);
+                } else {
+                    throw ex;
+                }
+            }
             String state = "";
             for (int k = 0; k < resp.length(); k++) {
                 JSONObject o = resp.optJSONObject(k);
@@ -231,9 +315,10 @@ public final class HaApi {
                     state = o.optString("state", "");
                 }
             }
-            if (state.isEmpty()) {
+            if (state.isEmpty() && data.has("entity_id")
+                    && !STATELESS_ENTITY_DOMAINS.contains(e.domain())) {
                 try {
-                    state = getJson("/api/states/" + e.id).optString("state", "");
+                    state = getJson("/api/states/" + encodePathSegment(e.id)).optString("state", "");
                 } catch (IOException ex) {
                     state = "";
                 }
@@ -338,8 +423,11 @@ public final class HaApi {
     }
 
     static final class HttpException extends IOException {
+        final int code;
+
         HttpException(int code, String message) {
             super("HTTP " + code + "：" + message);
+            this.code = code;
         }
     }
 }

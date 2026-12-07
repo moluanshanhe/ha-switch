@@ -2,11 +2,13 @@ package com.dsh.haswitch;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.fail;
 
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 
 public class DnsMessageTest {
@@ -87,5 +89,28 @@ public class DnsMessageTest {
         assertEquals(1, p.answers.size());
         assertEquals(true, p.answers.get(0).isAAAA());
         assertEquals(InetAddress.getByName("2408:8207::1"), p.answers.get(0).address());
+    }
+
+    @Test public void parseTruncatedAnswerAfterNameDoesNotThrow() throws Exception {
+        byte[] q = DnsMessage.buildQuery(0x2222, "trunc.example.com", DnsMessage.TYPE_A);
+        ByteArrayOutputStream m = new ByteArrayOutputStream();
+        m.write(0x22); m.write(0x22); m.write(0x81); m.write(0x80);
+        m.write(0); m.write(1); m.write(0); m.write(1); m.write(0); m.write(0); m.write(0); m.write(0);
+        m.write(q, 12, q.length - 12);
+        // answer truncated right after owner name pointer (missing 10-byte RR header)
+        m.write(0xC0); m.write(0x0C);
+        byte[] msg = m.toByteArray();
+        DnsMessage.Parsed p = DnsMessage.parse(msg, msg.length);
+        assertEquals(0, p.answers.size());
+    }
+
+    @Test public void parseRejectsQueryPacket() {
+        byte[] q = DnsMessage.buildQuery(0x3333, "query.example.com", DnsMessage.TYPE_A);
+        try {
+            DnsMessage.parse(q, q.length);
+            fail("Expected UnknownHostException for QR=0 query packet");
+        } catch (UnknownHostException expected) {
+            // ok
+        }
     }
 }

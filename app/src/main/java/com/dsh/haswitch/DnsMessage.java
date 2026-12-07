@@ -47,6 +47,10 @@ public final class DnsMessage {
             return InetAddress.getByAddress(rdata);
         }
 
+        public InetAddress address(String host) throws UnknownHostException {
+            return InetAddress.getByAddress(host, rdata);
+        }
+
         public String targetName() {
             return readName(message, rdataOffset, message.length).name;
         }
@@ -106,9 +110,12 @@ public final class DnsMessage {
     }
 
     public static Parsed parse(byte[] msg, int len) throws UnknownHostException {
+        if (msg == null) throw new UnknownHostException("DNS 响应为空");
+        if (len > msg.length) len = msg.length;
         if (len < 12) throw new UnknownHostException("DNS 响应过短");
         int id = u16(msg, 0);
         int flags = u16(msg, 2);
+        if ((flags & 0x8000) == 0) throw new UnknownHostException("不是 DNS 响应报文");
         int qd = u16(msg, 4);
         int an = u16(msg, 6);
         int rcode = flags & 0xF;
@@ -119,9 +126,10 @@ public final class DnsMessage {
             pos = readName(msg, pos, len).next + 4;
         }
         for (int i = 0; i < an; i++) {
-            if (pos + 10 > len) break;
+            if (pos >= len) break;
             NameAndPos np = readName(msg, pos, len);
             pos = np.next;
+            if (pos + 10 > len) break;
             int type = u16(msg, pos);
             u16(msg, pos + 2); // class
             long ttl = u32(msg, pos + 4);

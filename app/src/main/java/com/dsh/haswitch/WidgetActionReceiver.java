@@ -31,6 +31,7 @@ public class WidgetActionReceiver extends BroadcastReceiver {
                 HaApi.Result r = api.act(e);
                 if (!r.ok) toast(context, e.name + "：" + r.message);
                 HaWidgetProvider.renderAll(context);
+                HaTileService.requestRefreshForEntity(context, e.id);
             } finally {
                 pending.finish();
             }

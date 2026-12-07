@@ -131,9 +131,23 @@ public class MainActivity extends Activity {
         tvAddr.setText(prefs.host().isEmpty() ? "" : "当前地址：" + prefs.baseUrl());
         renderEntities();
         renderTiles();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (tvAddr != null) {
+            tvAddr.setText(prefs.host().isEmpty() ? "" : "当前地址：" + prefs.baseUrl());
+        }
+        renderTiles();
+        ShortcutHelper.publish(this, prefs.entities());
         api.execute(() -> {
             String info = prefs.lastResolve();
-            runOnUiThread(() -> tvResolve.setText(info.isEmpty() ? "" : "最近解析：" + info));
+            runOnUiThread(() -> {
+                if (tvResolve != null) {
+                    tvResolve.setText(info.isEmpty() ? "" : "最近解析：" + info);
+                }
+            });
         });
     }
 
@@ -405,6 +419,7 @@ public class MainActivity extends Activity {
 
     private void runAction(Prefs.Entity e) {
         toast("正在执行 " + e.name + "…");
+        android.content.Context appCtx = getApplicationContext();
         api.execute(() -> {
             HaApi.Result r = api.act(e);
             ui.post(() -> {
@@ -416,6 +431,8 @@ public class MainActivity extends Activity {
                     toast(e.name + " 已执行，当前状态：" + (r.message.isEmpty() ? "已触发" : r.message));
                 }
             });
+            HaWidgetProvider.renderAll(appCtx);
+            HaTileService.requestRefreshForEntity(appCtx, e.id);
         });
     }
 
@@ -550,9 +567,10 @@ public class MainActivity extends Activity {
                 .setPositiveButton(edit ? "保存" : "添加", null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String id = etId.getText().toString().trim();
+            String id = etId.getText().toString().trim().toLowerCase(Locale.ROOT);
             String name = etName.getText().toString().trim();
             if (id.isEmpty()) { toast("请填写 entity_id"); return; }
+            if (!id.matches("[a-z0-9_]+\\.[a-z0-9_]+")) { toast("entity_id 格式应为 domain.object_id"); return; }
             if (name.isEmpty()) name = id;
             int pos = spAction.getSelectedItemPosition();
             // 先记下原来的 entity_id：existing 会被就地修改，改完后不能再拿它去找旧记录

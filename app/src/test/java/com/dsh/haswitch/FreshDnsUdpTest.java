@@ -1,6 +1,8 @@
 package com.dsh.haswitch;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import org.junit.Test;
 
@@ -8,8 +10,11 @@ import java.io.ByteArrayOutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
-import java.nio.charset.StandardCharsets;
+import java.net.UnknownHostException;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** 在本机起一个假 DNS 服务器，验证 FreshDns 真的走 UDP 查询且能解析压缩指针。 */
 public class FreshDnsUdpTest {
@@ -81,6 +86,90 @@ public class FreshDnsUdpTest {
         }
     }
 
+    @Test public void lookupFailsFastOnTimeoutWithoutSecondQuery() throws Exception {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"))) {
+            server.setSoTimeout(2000);
+            AtomicInteger received = new AtomicInteger();
+            Thread t = new Thread(() -> {
+                byte[] buf = new byte[1500];
+                for (int i = 0; i < 2; i++) {
+                    try {
+                        DatagramPacket req = new DatagramPacket(buf, buf.length);
+                        server.receive(req);
+                        received.incrementAndGet();
+                    } catch (Exception ignored) {
+                        break;
+                    }
+                }
+            });
+            t.start();
+
+            FreshDns dns = new FreshDns();
+            dns.setServerPort(server.getLocalPort());
+            dns.setTimeoutMs(500);
+            dns.setServers(Collections.singletonList("127.0.0.1"));
+            try {
+                dns.lookup("timeout.example.com");
+                fail("Expected UnknownHostException");
+            } catch (UnknownHostException expected) {
+                // ok
+            }
+            t.join(2500);
+            assertEquals(1, received.get());
+        }
+    }
+
+    @Test public void lookupStopsOnNxDomainWithoutAaaaQuery() throws Exception {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"))) {
+            server.setSoTimeout(3000);
+            AtomicInteger received = new AtomicInteger();
+            Thread t = new Thread(() -> {
+                byte[] buf = new byte[1500];
+                for (int i = 0; i < 2; i++) {
+                    try {
+                        DatagramPacket req = new DatagramPacket(buf, buf.length);
+                        server.receive(req);
+                        received.incrementAndGet();
+                        int id = ((buf[0] & 0xFF) << 8) | (buf[1] & 0xFF);
+                        byte[] resp = buildNxDomainResponse(id, buf, req.getLength());
+                        server.send(new DatagramPacket(resp, resp.length, req.getSocketAddress()));
+                    } catch (Exception ignored) {
+                        break;
+                    }
+                }
+            });
+            t.start();
+
+            FreshDns dns = new FreshDns();
+            dns.setServerPort(server.getLocalPort());
+            dns.setTimeoutMs(1000);
+            dns.setServers(Collections.singletonList("127.0.0.1"));
+            try {
+                dns.lookup("nx.example.com");
+                fail("Expected UnknownHostException");
+            } catch (UnknownHostException expected) {
+                assertTrue(String.valueOf(expected.getMessage()).contains("NXDOMAIN"));
+            }
+            t.join(2000);
+            assertEquals(1, received.get());
+        }
+    }
+
+    @Test public void orderAddressesDeprioritizesCgnatBehindGlobalIpv6() throws Exception {
+        InetAddress cgnat = InetAddress.getByAddress("ddns.example.com", new byte[] {100, 64, 10, 20});
+        InetAddress lan = InetAddress.getByAddress("ddns.example.com", new byte[] {(byte) 192, (byte) 168, 1, 10});
+        InetAddress v6 = InetAddress.getByAddress("ddns.example.com",
+                InetAddress.getByName("2408:8207::1").getAddress());
+
+        List<InetAddress> cgnatOrdered = FreshDns.orderAddresses(
+                Collections.singletonList(cgnat), Collections.singletonList(v6));
+        assertEquals(Arrays.asList(v6, cgnat), cgnatOrdered);
+
+        List<InetAddress> lanOrdered = FreshDns.orderAddresses(
+                Collections.singletonList(lan), Collections.singletonList(v6));
+        assertEquals(Arrays.asList(lan, v6), lanOrdered);
+    }
+
     private static int readQType(byte[] query, int len) {
         return ((query[len - 4] & 0xFF) << 8) | (query[len - 3] & 0xFF);
     }
@@ -89,6 +178,15 @@ public class FreshDnsUdpTest {
         ByteArrayOutputStream m = new ByteArrayOutputStream();
         m.write((id >> 8) & 0xFF); m.write(id & 0xFF);
         m.write(0x81); m.write(0x80);
+        m.write(0); m.write(1); m.write(0); m.write(0); m.write(0); m.write(0); m.write(0); m.write(0);
+        m.write(query, 12, len - 12);
+        return m.toByteArray();
+    }
+
+    private static byte[] buildNxDomainResponse(int id, byte[] query, int len) {
+        ByteArrayOutputStream m = new ByteArrayOutputStream();
+        m.write((id >> 8) & 0xFF); m.write(id & 0xFF);
+        m.write(0x81); m.write(0x83);
         m.write(0); m.write(1); m.write(0); m.write(0); m.write(0); m.write(0); m.write(0); m.write(0);
         m.write(query, 12, len - 12);
         return m.toByteArray();
