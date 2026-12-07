@@ -29,10 +29,16 @@ public final class FreshDns implements Dns {
 
     private volatile List<String> servers = DEFAULT_SERVERS;
     private volatile int serverPort = 53;
-    private volatile int timeoutMs = 3000;
+    private volatile int timeoutMs = 2000;
     private volatile boolean fallbackToSystem = false;
     private volatile Listener listener;
     private final SecureRandom random = new SecureRandom();
+
+    static final class NxDomainException extends UnknownHostException {
+        NxDomainException(String host) {
+            super("域名不存在 (NXDOMAIN): " + host);
+        }
+    }
 
     public void setServers(List<String> servers) {
         this.servers = (servers == null || servers.isEmpty()) ? DEFAULT_SERVERS : servers;
@@ -89,23 +95,73 @@ public final class FreshDns implements Dns {
 
     private List<InetAddress> resolveVia(String server, String host) throws IOException {
         InetAddress serverAddr = InetAddress.getByName(server);
-        List<InetAddress> out = new ArrayList<>();
+        List<InetAddress> v4 = new ArrayList<>();
+        List<InetAddress> v6 = new ArrayList<>();
         IOException firstError = null;
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.connect(serverAddr, serverPort);
+            boolean v4Ok = false;
             try {
-                resolveType(socket, host, DnsMessage.TYPE_A, out);
+                resolveType(socket, host, DnsMessage.TYPE_A, v4);
+                v4Ok = true;
+            } catch (NxDomainException e) {
+                throw e;
             } catch (IOException e) {
                 firstError = e;
             }
-            try {
-                resolveType(socket, host, DnsMessage.TYPE_AAAA, out);
-            } catch (IOException e) {
-                if (firstError == null) firstError = e;
+            if (v4Ok) {
+                try {
+                    resolveType(socket, host, DnsMessage.TYPE_AAAA, v6);
+                } catch (NxDomainException e) {
+                    throw e;
+                } catch (IOException e) {
+                    if (firstError == null) firstError = e;
+                }
             }
         }
+        List<InetAddress> out = orderAddresses(v4, v6);
         if (out.isEmpty() && firstError != null) throw firstError;
         return out;
+    }
+
+    static List<InetAddress> orderAddresses(List<InetAddress> v4, List<InetAddress> v6) {
+        boolean hasGlobalV6 = false;
+        for (InetAddress a : v6) {
+            if (isGlobalIpv6(a)) {
+                hasGlobalV6 = true;
+                break;
+            }
+        }
+        List<InetAddress> out = new ArrayList<>(v4.size() + v6.size());
+        if (!hasGlobalV6) {
+            out.addAll(v4);
+            out.addAll(v6);
+            return out;
+        }
+        List<InetAddress> cgnatV4 = new ArrayList<>();
+        for (InetAddress a : v4) {
+            if (isCgnatIpv4(a)) cgnatV4.add(a);
+            else out.add(a);
+        }
+        out.addAll(v6);
+        out.addAll(cgnatV4);
+        return out;
+    }
+
+    private static boolean isGlobalIpv6(InetAddress addr) {
+        byte[] b = addr.getAddress();
+        if (b.length != 16) return false;
+        if (addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return false;
+        }
+        // 排除 ULA (fc00::/7)
+        return (b[0] & 0xFE) != 0xFC;
+    }
+
+    private static boolean isCgnatIpv4(InetAddress addr) {
+        byte[] b = addr.getAddress();
+        return b.length == 4 && (b[0] & 0xFF) == 100 && ((b[1] & 0xFF) & 0xC0) == 64;
     }
 
     private void resolveType(DatagramSocket socket, String host, int type, List<InetAddress> out)
@@ -114,11 +170,17 @@ public final class FreshDns implements Dns {
         String queryName = host;
         for (int hop = 0; hop < 4 && out.size() == before; hop++) {
             DnsMessage.Parsed parsed = exchange(socket, queryName, type);
+            if (parsed.rcode == 3) {
+                throw new NxDomainException(host);
+            }
+            if (parsed.rcode != 0) {
+                throw new IOException("DNS 服务器返回错误码 " + parsed.rcode);
+            }
             String cname = null;
             for (DnsMessage.Record r : parsed.answers) {
                 if ((type == DnsMessage.TYPE_A && r.isA())
                         || (type == DnsMessage.TYPE_AAAA && r.isAAAA())) {
-                    out.add(r.address());
+                    out.add(r.address(host));
                 } else if (r.type == DnsMessage.TYPE_CNAME) {
                     cname = r.targetName();
                 }

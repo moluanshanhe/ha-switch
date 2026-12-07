@@ -32,7 +32,9 @@ public abstract class HaTileService extends TileService {
     private static final List<Class<? extends HaTileService>> TILE_CLASSES =
             Arrays.asList(Tile1.class, Tile2.class, Tile3.class, Tile4.class, Tile5.class, Tile6.class);
     private static final Set<String> ACTIVE_STATES = new HashSet<>(Arrays.asList(
-            "on", "open", "opening", "running", "unlocked", "playing", "heat", "cool", "auto", "home", "cleaning"));
+            "on", "open", "opening", "running", "unlocked", "unlocking",
+            "playing", "heat", "cool", "heating", "cooling", "drying",
+            "fan_only", "heat_cool", "auto", "home", "cleaning"));
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -48,6 +50,21 @@ public abstract class HaTileService extends TileService {
         try {
             requestListeningState(context, new ComponentName(context, tileClass(slot)));
         } catch (RuntimeException ignored) {
+        }
+    }
+
+    static boolean isActiveState(String state) {
+        return state != null && ACTIVE_STATES.contains(state);
+    }
+
+    /** 刷新所有绑定了指定 entity_id 的通知栏磁贴。 */
+    public static void requestRefreshForEntity(android.content.Context context, String entityId) {
+        if (entityId == null || entityId.isEmpty()) return;
+        Prefs prefs = new Prefs(context);
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (entityId.equals(prefs.tileBinding(slot))) {
+                requestRefresh(context, slot);
+            }
         }
     }
 
@@ -115,7 +132,7 @@ public abstract class HaTileService extends TileService {
                 Tile t = getQsTile();
                 if (t == null) return;
                 t.setState("unavailable".equals(st) ? Tile.STATE_UNAVAILABLE
-                        : ACTIVE_STATES.contains(st) ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+                        : isActiveState(st) ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     t.setSubtitle(HaWidgetProvider.displayState(st));
                 }

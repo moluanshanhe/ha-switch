@@ -33,10 +33,22 @@ jobs:
       - name: Prepare signing keystore
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PWD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PWD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ha-switch-debug.keystore"
             echo "SIGNING_STORE_FILE=$RUNNER_TEMP/ha-switch-debug.keystore" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$STORE_PWD" ]; then
+            echo "SIGNING_STORE_PASSWORD=$STORE_PWD" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$KEY_ALIAS" ]; then
+            echo "SIGNING_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$KEY_PWD" ]; then
+            echo "SIGNING_KEY_PASSWORD=$KEY_PWD" >> "$GITHUB_ENV"
           fi
 
       - name: Build release APK

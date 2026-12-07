@@ -32,7 +32,35 @@ public final class Prefs {
         }
 
         public String defaultService() {
-            return domain().isEmpty() ? "homeassistant.toggle" : domain() + "." + action;
+            String d = domain();
+            if (d.isEmpty()) return "homeassistant." + action;
+            switch (d) {
+                case "scene":
+                    return "scene.turn_on";
+                case "button":
+                case "input_button":
+                    return d + ".press";
+                case "group":
+                    return "homeassistant." + action;
+                case "cover":
+                    if (ACTION_TURN_ON.equals(action)) return "cover.open_cover";
+                    if (ACTION_TURN_OFF.equals(action)) return "cover.close_cover";
+                    return "cover.toggle";
+                case "valve":
+                    if (ACTION_TURN_ON.equals(action)) return "valve.open_valve";
+                    if (ACTION_TURN_OFF.equals(action)) return "valve.close_valve";
+                    return "valve.toggle";
+                case "lock":
+                    if (ACTION_TURN_ON.equals(action)) return "lock.unlock";
+                    if (ACTION_TURN_OFF.equals(action)) return "lock.lock";
+                    return "lock.toggle";
+                case "vacuum":
+                    if (ACTION_TURN_ON.equals(action)) return "vacuum.start";
+                    if (ACTION_TURN_OFF.equals(action)) return "vacuum.return_to_base";
+                    return "vacuum.toggle";
+                default:
+                    return d + "." + action;
+            }
         }
 
         public String effectiveService() {
@@ -72,6 +100,7 @@ public final class Prefs {
     private static final String K_ENTITIES = "entities";
     private static final String K_LAST_RESOLVE = "last_resolve";
     private static final String K_TILE_BINDINGS = "tile_bindings";
+    private static final String K_SHORTCUT_TOKEN = "shortcut_token";
 
     private final SharedPreferences sp;
 
@@ -115,6 +144,19 @@ public final class Prefs {
 
     public String lastResolve() { return sp.getString(K_LAST_RESOLVE, ""); }
     public void setLastResolve(String v) { sp.edit().putString(K_LAST_RESOLVE, v).apply(); }
+
+    public boolean hasShortcutToken() {
+        return !sp.getString(K_SHORTCUT_TOKEN, "").isEmpty();
+    }
+
+    public synchronized String shortcutToken() {
+        String token = sp.getString(K_SHORTCUT_TOKEN, "");
+        if (token.isEmpty()) {
+            token = java.util.UUID.randomUUID().toString();
+            sp.edit().putString(K_SHORTCUT_TOKEN, token).apply();
+        }
+        return token;
+    }
 
     public List<Entity> entities() {
         List<Entity> out = new ArrayList<>();
