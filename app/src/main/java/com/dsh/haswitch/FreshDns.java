@@ -1,0 +1,146 @@
+package com.dsh.haswitch;
+
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import okhttp3.Dns;
+
+/**
+ * 每次解析都直接向指定 DNS 服务器发 UDP 查询，不经过系统解析器，
+ * 因此不会用到 Android / 路由器缓存的旧记录 —— DDNS 变更后立刻能拿到新 IP。
+ */
+public final class FreshDns implements Dns {
+
+    public interface Listener {
+        void onResolved(String host, List<InetAddress> addresses, long millis);
+    }
+
+    public static final List<String> DEFAULT_SERVERS =
+            Collections.unmodifiableList(Arrays.asList("223.5.5.5", "119.29.29.29"));
+
+    private volatile List<String> servers = DEFAULT_SERVERS;
+    private volatile int serverPort = 53;
+    private volatile int timeoutMs = 3000;
+    private volatile boolean fallbackToSystem = false;
+    private volatile Listener listener;
+    private final SecureRandom random = new SecureRandom();
+
+    public void setServers(List<String> servers) {
+        this.servers = (servers == null || servers.isEmpty()) ? DEFAULT_SERVERS : servers;
+    }
+
+    public void setTimeoutMs(int timeoutMs) {
+        this.timeoutMs = Math.max(500, timeoutMs);
+    }
+
+    public void setFallbackToSystem(boolean fallbackToSystem) {
+        this.fallbackToSystem = fallbackToSystem;
+    }
+
+    public void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    /** 仅供单元测试注入本地 DNS 服务端口。 */
+    void setServerPort(int port) {
+        this.serverPort = port;
+    }
+
+    @Override
+    public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+        if (hostname == null) throw new UnknownHostException("hostname == null");
+        if (isLiteral(hostname)) {
+            return Collections.singletonList(InetAddress.getByName(hostname));
+        }
+        long t0 = System.nanoTime();
+        UnknownHostException last = null;
+        for (String server : servers) {
+            try {
+                List<InetAddress> result = resolveVia(server, hostname);
+                if (!result.isEmpty()) {
+                    notifyResolved(hostname, result, (System.nanoTime() - t0) / 1_000_000);
+                    return result;
+                }
+                last = new UnknownHostException("DNS 服务器 " + server + " 没有返回 " + hostname + " 的地址");
+            } catch (IOException e) {
+                last = new UnknownHostException("DNS 服务器 " + server + " 查询失败: " + e.getMessage());
+            }
+        }
+        if (fallbackToSystem) {
+            try {
+                List<InetAddress> result = Dns.SYSTEM.lookup(hostname);
+                notifyResolved(hostname, result, (System.nanoTime() - t0) / 1_000_000);
+                return result;
+            } catch (UnknownHostException e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new UnknownHostException(hostname);
+    }
+
+    private List<InetAddress> resolveVia(String server, String host) throws IOException {
+        InetAddress serverAddr = InetAddress.getByName(server);
+        List<InetAddress> out = new ArrayList<>();
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.connect(serverAddr, serverPort);
+            String queryName = host;
+            for (int hop = 0; hop < 4 && out.isEmpty(); hop++) {
+                DnsMessage.Parsed parsed = exchange(socket, queryName);
+                String cname = null;
+                for (DnsMessage.Record r : parsed.answers) {
+                    if (r.isA()) {
+                        out.add(r.address());
+                    } else if (r.type == DnsMessage.TYPE_CNAME) {
+                        cname = r.targetName();
+                    }
+                }
+                if (out.isEmpty() && cname != null && !cname.equalsIgnoreCase(queryName)) {
+                    queryName = cname;
+                } else {
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    private DnsMessage.Parsed exchange(DatagramSocket socket, String name) throws IOException {
+        int id = random.nextInt(65536);
+        byte[] query = DnsMessage.buildQuery(id, name, DnsMessage.TYPE_A);
+        socket.send(new DatagramPacket(query, query.length));
+        byte[] buf = new byte[1500];
+        DatagramPacket packet = new DatagramPacket(buf, buf.length);
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (true) {
+            int remain = (int) (deadline - System.currentTimeMillis());
+            if (remain <= 0) throw new SocketTimeoutException("DNS 查询超时");
+            socket.setSoTimeout(remain);
+            socket.receive(packet);
+            try {
+                DnsMessage.Parsed parsed = DnsMessage.parse(buf, packet.getLength());
+                if (parsed.id == id) return parsed;
+            } catch (UnknownHostException ignored) {
+                // 不是合法应答，继续等
+            }
+        }
+    }
+
+    private void notifyResolved(String host, List<InetAddress> addresses, long millis) {
+        Listener l = listener;
+        if (l != null) l.onResolved(host, addresses, millis);
+    }
+
+    static boolean isLiteral(String host) {
+        if (host.indexOf(':') >= 0) return true; // IPv6
+        return host.matches("\\d{1,3}(\\.\\d{1,3}){3}");
+    }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HA 开关</string>
+    <string name="widget_label">HA 开关</string>
+    <string name="widget_desc">在桌面一键切换 Home Assistant 设备</string>
+    <string name="tile_unbound">HA 开关 %1$d（未设置）</string>
+    <string name="tile_label_1">HA 开关 1</string>
+    <string name="tile_label_2">HA 开关 2</string>
+    <string name="tile_label_3">HA 开关 3</string>
+    <string name="tile_label_4">HA 开关 4</string>
+    <string name="tile_label_5">HA 开关 5</string>
+    <string name="tile_label_6">HA 开关 6</string>
+</resources>
