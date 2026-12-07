@@ -47,4 +47,24 @@ public class EntityServiceTest {
         assertFalse(HaApi.shouldAutoInjectEntityId("shell_command", "wake_pc", Prefs.ACTION_CUSTOM));
         assertFalse(HaApi.shouldAutoInjectEntityId("script", "good_night", Prefs.ACTION_CUSTOM));
     }
+
+    @Test public void activeStateAndDisplayStateMappings() {
+        assertTrue(HaTileService.isActiveState("on"));
+        assertTrue(HaTileService.isActiveState("unlocked"));
+        assertTrue(HaTileService.isActiveState("cleaning"));
+        assertTrue(HaTileService.isActiveState("heating"));
+
+        assertFalse(HaTileService.isActiveState("off"));
+        assertFalse(HaTileService.isActiveState("locked"));
+        assertFalse(HaTileService.isActiveState("unavailable"));
+        assertFalse(HaTileService.isActiveState(null));
+
+        assertEquals("开启", HaWidgetProvider.displayState("on"));
+        assertEquals("关闭", HaWidgetProvider.displayState("off"));
+        assertEquals("离线", HaWidgetProvider.displayState("unavailable"));
+        assertEquals("已锁", HaWidgetProvider.displayState("locked"));
+        assertEquals("未锁", HaWidgetProvider.displayState("unlocked"));
+        assertEquals("清扫中", HaWidgetProvider.displayState("cleaning"));
+        assertEquals("23.5", HaWidgetProvider.displayState("23.5"));
+    }
 }

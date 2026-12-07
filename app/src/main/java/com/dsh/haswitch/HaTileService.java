@@ -53,6 +53,10 @@ public abstract class HaTileService extends TileService {
         }
     }
 
+    static boolean isActiveState(String state) {
+        return state != null && ACTIVE_STATES.contains(state);
+    }
+
     /** 刷新所有绑定了指定 entity_id 的通知栏磁贴。 */
     public static void requestRefreshForEntity(android.content.Context context, String entityId) {
         if (entityId == null || entityId.isEmpty()) return;
@@ -128,7 +132,7 @@ public abstract class HaTileService extends TileService {
                 Tile t = getQsTile();
                 if (t == null) return;
                 t.setState("unavailable".equals(st) ? Tile.STATE_UNAVAILABLE
-                        : ACTIVE_STATES.contains(st) ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+                        : isActiveState(st) ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     t.setSubtitle(HaWidgetProvider.displayState(st));
                 }
