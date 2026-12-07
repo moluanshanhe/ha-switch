@@ -10,14 +10,27 @@ android {
         applicationId = "com.dsh.haswitch"
         minSdk = 28
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.1.0"
+        versionCode = 8
+        versionName = "1.3.0"
+    }
+
+    signingConfigs {
+        val keystorePath = System.getenv("SIGNING_STORE_FILE")
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+            create("customRelease") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "android"
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("customRelease")
+                ?: signingConfigs.getByName("debug")
         }
     }
 
