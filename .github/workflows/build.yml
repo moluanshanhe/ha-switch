@@ -31,12 +31,13 @@ jobs:
         run: ./gradlew testDebugUnitTest
 
       - name: Prepare signing keystore
-        if: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ha-switch-debug.keystore"
-          echo "SIGNING_STORE_FILE=$RUNNER_TEMP/ha-switch-debug.keystore" >> "$GITHUB_ENV"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ha-switch-debug.keystore"
+            echo "SIGNING_STORE_FILE=$RUNNER_TEMP/ha-switch-debug.keystore" >> "$GITHUB_ENV"
+          fi
 
       - name: Build release APK
         run: ./gradlew assembleRelease
