@@ -90,32 +90,50 @@ public final class FreshDns implements Dns {
     private List<InetAddress> resolveVia(String server, String host) throws IOException {
         InetAddress serverAddr = InetAddress.getByName(server);
         List<InetAddress> out = new ArrayList<>();
+        IOException firstError = null;
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.connect(serverAddr, serverPort);
-            String queryName = host;
-            for (int hop = 0; hop < 4 && out.isEmpty(); hop++) {
-                DnsMessage.Parsed parsed = exchange(socket, queryName);
-                String cname = null;
-                for (DnsMessage.Record r : parsed.answers) {
-                    if (r.isA()) {
-                        out.add(r.address());
-                    } else if (r.type == DnsMessage.TYPE_CNAME) {
-                        cname = r.targetName();
-                    }
-                }
-                if (out.isEmpty() && cname != null && !cname.equalsIgnoreCase(queryName)) {
-                    queryName = cname;
-                } else {
-                    break;
-                }
+            try {
+                resolveType(socket, host, DnsMessage.TYPE_A, out);
+            } catch (IOException e) {
+                firstError = e;
+            }
+            try {
+                resolveType(socket, host, DnsMessage.TYPE_AAAA, out);
+            } catch (IOException e) {
+                if (firstError == null) firstError = e;
             }
         }
+        if (out.isEmpty() && firstError != null) throw firstError;
         return out;
     }
 
-    private DnsMessage.Parsed exchange(DatagramSocket socket, String name) throws IOException {
+    private void resolveType(DatagramSocket socket, String host, int type, List<InetAddress> out)
+            throws IOException {
+        int before = out.size();
+        String queryName = host;
+        for (int hop = 0; hop < 4 && out.size() == before; hop++) {
+            DnsMessage.Parsed parsed = exchange(socket, queryName, type);
+            String cname = null;
+            for (DnsMessage.Record r : parsed.answers) {
+                if ((type == DnsMessage.TYPE_A && r.isA())
+                        || (type == DnsMessage.TYPE_AAAA && r.isAAAA())) {
+                    out.add(r.address());
+                } else if (r.type == DnsMessage.TYPE_CNAME) {
+                    cname = r.targetName();
+                }
+            }
+            if (out.size() == before && cname != null && !cname.equalsIgnoreCase(queryName)) {
+                queryName = cname;
+            } else {
+                break;
+            }
+        }
+    }
+
+    private DnsMessage.Parsed exchange(DatagramSocket socket, String name, int type) throws IOException {
         int id = random.nextInt(65536);
-        byte[] query = DnsMessage.buildQuery(id, name, DnsMessage.TYPE_A);
+        byte[] query = DnsMessage.buildQuery(id, name, type);
         socket.send(new DatagramPacket(query, query.length));
         byte[] buf = new byte[1500];
         DatagramPacket packet = new DatagramPacket(buf, buf.length);

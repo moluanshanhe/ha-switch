@@ -7,11 +7,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 最小化 DNS 报文构造与解析（只关心 A / CNAME 记录）。 */
+/** 最小化 DNS 报文构造与解析（支持 A / AAAA / CNAME 记录）。 */
 public final class DnsMessage {
 
     public static final int TYPE_A = 1;
     public static final int TYPE_CNAME = 5;
+    public static final int TYPE_AAAA = 28;
 
     private DnsMessage() {}
 
@@ -36,6 +37,10 @@ public final class DnsMessage {
 
         public boolean isA() {
             return type == TYPE_A && rdata.length == 4;
+        }
+
+        public boolean isAAAA() {
+            return type == TYPE_AAAA && rdata.length == 16;
         }
 
         public InetAddress address() throws UnknownHostException {

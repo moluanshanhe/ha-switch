@@ -66,4 +66,26 @@ public class DnsMessageTest {
         assertEquals(3, p.rcode);
         assertEquals(0, p.answers.size());
     }
+
+    @Test public void parseHandlesAaaaRecord() throws Exception {
+        byte[] q = DnsMessage.buildQuery(0x5678, "ipv6.example.com", DnsMessage.TYPE_AAAA);
+        ByteArrayOutputStream m = new ByteArrayOutputStream();
+        m.write(0x56); m.write(0x78); m.write(0x81); m.write(0x80);
+        m.write(0); m.write(1); m.write(0); m.write(1); m.write(0); m.write(0); m.write(0); m.write(0);
+        m.write(q, 12, q.length - 12);
+        // answer: AAAA -> 2408:8207::1
+        m.write(0xC0); m.write(0x0C);
+        m.write(0); m.write(DnsMessage.TYPE_AAAA); m.write(0); m.write(1);
+        m.write(0); m.write(0); m.write(0); m.write(60);
+        m.write(0); m.write(16);
+        byte[] ipv6 = InetAddress.getByName("2408:8207::1").getAddress();
+        m.write(ipv6);
+
+        byte[] msg = m.toByteArray();
+        DnsMessage.Parsed p = DnsMessage.parse(msg, msg.length);
+        assertEquals(0x5678, p.id);
+        assertEquals(1, p.answers.size());
+        assertEquals(true, p.answers.get(0).isAAAA());
+        assertEquals(InetAddress.getByName("2408:8207::1"), p.answers.get(0).address());
+    }
 }

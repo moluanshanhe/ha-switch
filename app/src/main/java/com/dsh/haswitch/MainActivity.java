@@ -71,8 +71,10 @@ public class MainActivity extends Activity {
         tvAddr = hint(root, "");
         tvResolve = hint(root, "");
         {
-            boolean defPort = (!prefs.https() && prefs.port() == 8123) || (prefs.https() && prefs.port() == 443);
-            String shownHost = defPort || prefs.host().isEmpty() ? prefs.host() : prefs.host() + ":" + prefs.port();
+            boolean defPort = (!prefs.https() && prefs.port() == 80) || (prefs.https() && prefs.port() == 443);
+            String hostText = prefs.host();
+            if (hostText.indexOf(':') >= 0 && !hostText.startsWith("[")) hostText = "[" + hostText + "]";
+            String shownHost = defPort || prefs.host().isEmpty() ? prefs.host() : hostText + ":" + prefs.port();
             etHost = field(root, "DDNS 域名，可带端口，例如 home.example.duckdns.org:8123", shownHost, false);
         }
         LinearLayout row = row(root);
@@ -217,12 +219,26 @@ public class MainActivity extends Activity {
         }
         int slash = host.indexOf('/');
         if (slash > 0) host = host.substring(0, slash);
-        int colon = host.lastIndexOf(':');
-        if (colon > 0 && host.indexOf(':') == colon) { // 只含一个冒号才是 host:port，IPv6 不处理
-            try {
-                port = Integer.parseInt(host.substring(colon + 1));
-                host = host.substring(0, colon);
-            } catch (NumberFormatException ignored) {
+        if (host.startsWith("[")) {
+            int rb = host.indexOf(']');
+            if (rb > 0) {
+                String after = host.substring(rb + 1);
+                if (after.startsWith(":")) {
+                    try {
+                        port = Integer.parseInt(after.substring(1));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                host = host.substring(1, rb);
+            }
+        } else {
+            int colon = host.lastIndexOf(':');
+            if (colon > 0 && host.indexOf(':') == colon) { // 只含一个冒号才是 host:port，裸 IPv6 不处理
+                try {
+                    port = Integer.parseInt(host.substring(colon + 1));
+                    host = host.substring(0, colon);
+                } catch (NumberFormatException ignored) {
+                }
             }
         }
         if (host.isEmpty()) {
@@ -241,8 +257,9 @@ public class MainActivity extends Activity {
         prefs.setDnsFallback(swFallback.isChecked());
         prefs.setTrustAllCerts(swTrustAll.isChecked());
         // 域名输入框保留「域名:端口」形式，非默认端口时直接可见
-        boolean defaultPort = (!https && port == 8123) || (https && port == 443);
-        etHost.setText(defaultPort ? host : host + ":" + port);
+        boolean defaultPort = (!https && port == 80) || (https && port == 443);
+        String displayHost = host.indexOf(':') >= 0 && !host.startsWith("[") ? "[" + host + "]" : host;
+        etHost.setText(defaultPort ? host : displayHost + ":" + port);
         etPort.setText(String.valueOf(port));
         swHttps.setChecked(https);
         tvAddr.setText("当前地址：" + prefs.baseUrl());
@@ -307,6 +324,7 @@ public class MainActivity extends Activity {
                         List<Prefs.Entity> l = prefs.entities();
                         l.removeIf(x -> x.id.equals(e.id));
                         prefs.saveEntities(l);
+                        prefs.syncTileBindings(e.id, null);
                         afterEntitiesChanged();
                         toast("已删除 " + e.name);
                     }).show();
@@ -403,6 +421,10 @@ public class MainActivity extends Activity {
 
     private void afterEntitiesChanged() {
         renderEntities();
+        renderTiles();
+        for (int slot = 0; slot < HaTileService.SLOTS; slot++) {
+            HaTileService.requestRefresh(this, slot);
+        }
         ShortcutHelper.publish(this, prefs.entities());
         api.execute(() -> HaWidgetProvider.renderAll(this));
     }
@@ -542,7 +564,7 @@ public class MainActivity extends Activity {
             e.service = etService.getText().toString().trim();
             e.serviceData = etData.getText().toString().trim();
             if (Prefs.ACTION_CUSTOM.equals(e.action)) {
-                if (!e.service.matches("[a-z_]+\\.[a-z_]+")) { toast("自定义服务格式应为 domain.service"); return; }
+                if (!e.service.matches("[a-z0-9_]+\\.[a-z0-9_]+")) { toast("自定义服务格式应为 domain.service"); return; }
                 if (!e.serviceData.isEmpty()) {
                     try { new org.json.JSONObject(e.serviceData); }
                     catch (org.json.JSONException ex) { toast("参数不是合法 JSON"); return; }
@@ -561,6 +583,9 @@ public class MainActivity extends Activity {
                         list.set(i, e);
                         break;
                     }
+                }
+                if (!originalId.equals(id)) {
+                    prefs.syncTileBindings(originalId, id);
                 }
             } else {
                 for (Prefs.Entity x : list) {

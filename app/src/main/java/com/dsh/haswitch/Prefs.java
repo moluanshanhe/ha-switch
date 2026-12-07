@@ -164,6 +164,28 @@ public final class Prefs {
         }
     }
 
+    /** 实体被删除或修改 entity_id 时同步更新磁贴绑定，返回受影响的槽位列表。 */
+    public List<Integer> syncTileBindings(String oldEntityId, String newEntityId) {
+        List<Integer> changed = new ArrayList<>();
+        if (oldEntityId == null || oldEntityId.isEmpty()) return changed;
+        JSONObject o = tileBindings();
+        for (int slot = 0; slot < HaTileService.SLOTS; slot++) {
+            String key = String.valueOf(slot);
+            if (oldEntityId.equals(o.optString(key, null))) {
+                try {
+                    if (newEntityId == null || newEntityId.isEmpty()) o.remove(key);
+                    else o.put(key, newEntityId);
+                    changed.add(slot);
+                } catch (JSONException ignored) {
+                }
+            }
+        }
+        if (!changed.isEmpty()) {
+            sp.edit().putString(K_TILE_BINDINGS, o.toString()).apply();
+        }
+        return changed;
+    }
+
     public Entity findEntity(String id) {
         for (Entity e : entities()) {
             if (e.id.equals(id)) return e;
@@ -174,8 +196,12 @@ public final class Prefs {
     public String scheme() { return https() ? "https" : "http"; }
 
     public String baseUrl() {
-        boolean defaultPort = (!https() && port() == 8123) || (https() && port() == 443);
-        return scheme() + "://" + host() + (defaultPort ? "" : ":" + port());
+        String h = host();
+        if (h.indexOf(':') >= 0 && !h.startsWith("[")) {
+            h = "[" + h + "]";
+        }
+        boolean defaultPort = (!https() && port() == 80) || (https() && port() == 443);
+        return scheme() + "://" + h + (defaultPort ? "" : ":" + port());
     }
 
     public static List<String> defaultDnsList() {
